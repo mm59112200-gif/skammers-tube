@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: skammers-tube
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOWED_ORIGIN
+        value: "*"
+      - key: YTDLP_COOKIES
+        sync: false
+      - key: YTDLP_COOKIES_B64
+        sync: false
+      - key: YTDLP_PROXY
+        sync: false

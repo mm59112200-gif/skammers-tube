@@ -1,0 +1,19 @@
+{
+  "name": "skammers-tube",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SKAMMER'S TUBE — futuristic YouTube & Instagram media downloader",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "ffprobe-static": "^3.1.0",
+    "youtube-dl-exec": "^3.1.20"
+  }
+}
