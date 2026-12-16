@@ -25,6 +25,7 @@ const COOKIES_DATA = process.env.YTDLP_COOKIES_DATA || "";
 const COOKIES_B64 = process.env.YTDLP_COOKIES_B64 || "";
 const PROXY = process.env.YTDLP_PROXY || "";
 const CORS_ORIGIN = process.env.ALLOWED_ORIGIN || "*";
+const BUILD_COMMIT = (process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || "dev").slice(0, 7);
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -57,12 +58,19 @@ const resolveCache = new Map();
 
 fs.mkdirSync(WORK_ROOT, { recursive: true });
 
-// Cookies can arrive as a file path (local), raw text, or base64 (hosted envs).
+// Cookies can arrive as a file path (local/secret mount), raw text, or base64.
+// Always copy into the writable work dir: yt-dlp rewrites the cookie jar.
 function resolveCookiesPath() {
-  if (COOKIES_ENV) return COOKIES_ENV;
   let contents = "";
-  if (COOKIES_DATA) contents = COOKIES_DATA.replace(/\\n/g, "\n");
-  else if (COOKIES_B64) {
+  if (COOKIES_ENV) {
+    try {
+      contents = fs.readFileSync(COOKIES_ENV, "utf8");
+    } catch {
+      return "";
+    }
+  } else if (COOKIES_DATA) {
+    contents = COOKIES_DATA.replace(/\\n/g, "\n");
+  } else if (COOKIES_B64) {
     try {
       contents = Buffer.from(COOKIES_B64, "base64").toString("utf8");
     } catch {
@@ -668,6 +676,7 @@ async function handleApi(req, res, pathname) {
       ok: true,
       engine: "yt-dlp",
       version: "2026.12.12",
+      commit: BUILD_COMMIT,
       ffmpeg: fs.existsSync(ffmpegPath),
       ffprobe: fs.existsSync(ffprobePath),
       cookies: Boolean(COOKIES),
