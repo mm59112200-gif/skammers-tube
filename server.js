@@ -214,9 +214,32 @@ function baseYtdlpArgs() {
     "--extractor-args",
     "youtube:formats=missing_pot"
   ];
-  if (COOKIES) args.push("--cookies", COOKIES);
   if (PROXY) args.push("--proxy", PROXY);
   return args;
+}
+
+// Cookies are a last resort: a stale/partial cookie jar makes YouTube reject
+// the request outright, so try the plain (and per-client) paths first.
+function attemptPlan(link, preferredClient) {
+  const plan = [{ client: null, cookies: false }];
+  if (link.platform === "youtube") {
+    if (preferredClient && YT_CLIENTS.includes(preferredClient)) {
+      plan.push({ client: preferredClient, cookies: false });
+    }
+    for (const client of YT_CLIENTS) plan.push({ client, cookies: false });
+    if (COOKIES) plan.push({ client: null, cookies: true });
+  }
+  return plan;
+}
+
+function applyAttempt(args, attempt) {
+  if (attempt.client) args.push("--extractor-args", `youtube:player_client=${attempt.client}`);
+  if (attempt.cookies && COOKIES) args.push("--cookies", COOKIES);
+  return args;
+}
+
+function shouldRetry(message) {
+  return isBotBlock(message) || isFormatIssue(message);
 }
 
 function friendlyError(text, code) {
@@ -232,6 +255,9 @@ function friendlyError(text, code) {
   }
   if (lower.includes("unsupported url") || lower.includes("no video formats")) {
     return "No downloadable media was found at that link.";
+  }
+  if (lower.includes("requested format is not available")) {
+    return "YouTube would not hand over a downloadable stream for this video. Try again, or use a different link.";
   }
   if (lower.includes("http error 429")) {
     return "The source is rate-limiting requests. Wait a minute and try again.";
@@ -387,14 +413,13 @@ async function resolveMedia(link) {
   const cached = resolveCache.get(link.url);
   if (cached && cached.expires > Date.now()) return cached.media;
 
-  const clients = link.platform === "youtube" ? [null, ...YT_CLIENTS] : [null];
+  const plan = attemptPlan(link);
   let lastError = null;
   let media = null;
   const attempts = [];
 
-  for (const client of clients) {
-    const args = [...baseYtdlpArgs()];
-    if (client) args.push("--extractor-args", `youtube:player_client=${client}`);
+  for (const attempt of plan) {
+    const args = applyAttempt([...baseYtdlpArgs()], attempt);
     args.push("--dump-single-json", "--skip-download", "--no-cache-dir", link.url);
 
     try {
@@ -405,14 +430,15 @@ async function resolveMedia(link) {
       } catch {
         throw new Error("The source returned unreadable metadata.");
       }
-      media = { ...parseResolvedInfo(info, link), client: client || null };
+      media = { ...parseResolvedInfo(info, link), client: attempt.client || null };
       break;
     } catch (error) {
       lastError = error;
-      attempts.push({ client: client || "default", message: error.message });
-      console.error(`[resolve] ${link.url} client=${client || "default"} -> ${error.message}`);
-      // Try the next player client for IP blocks and empty format lists.
-      if (!isBotBlock(error.message) && !isFormatIssue(error.message)) break;
+      const label = `${attempt.client || "default"}${attempt.cookies ? "+cookies" : ""}`;
+      attempts.push({ client: label, message: error.message });
+      console.error(`[resolve] ${link.url} ${label} -> ${error.message}`);
+      // Try the next client for IP blocks and empty format lists.
+      if (!shouldRetry(error.message)) break;
     }
   }
 
@@ -508,68 +534,39 @@ function createJob({ link, format, quality, client }) {
   jobs.set(id, job);
 
   const template = path.join(dir, "%(title).80s [%(id)s].%(ext)s");
-  const args = [
-    ...baseYtdlpArgs(),
-    "--restrict-filenames",
-    "--trim-filenames",
-    "120",
-    "--no-mtime",
-    "--newline",
-    "--progress",
-    "-o",
-    template
-  ];
+  const plan = attemptPlan(link, client);
+  let attemptIndex = 0;
 
-  if (link.platform === "youtube" && YT_CLIENTS.includes(client)) {
-    args.push("--extractor-args", `youtube:player_client=${client}`);
+  function buildArgs(attempt) {
+    const args = [
+      ...baseYtdlpArgs(),
+      "--restrict-filenames",
+      "--trim-filenames",
+      "120",
+      "--no-mtime",
+      "--newline",
+      "--progress",
+      "-o",
+      template
+    ];
+    applyAttempt(args, attempt);
+
+    if (format === "mp3") {
+      args.push("-x", "--audio-format", "mp3", "--audio-quality", `${quality}K`, "--embed-metadata");
+    } else {
+      args.push(
+        "-f",
+        `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${quality}]+bestaudio/best[height<=${quality}]/best`,
+        "--merge-output-format",
+        "mp4",
+        "--concurrent-fragments",
+        "4"
+      );
+    }
+
+    args.push(link.url);
+    return args;
   }
-
-  if (format === "mp3") {
-    args.push(
-      "-x",
-      "--audio-format",
-      "mp3",
-      "--audio-quality",
-      `${quality}K`,
-      "--embed-metadata"
-    );
-  } else {
-    args.push(
-      "-f",
-      `bestvideo[height<=${quality}][ext=mp4]+bestaudio[ext=m4a]/bestvideo[height<=${quality}]+bestaudio/best[height<=${quality}]/best`,
-      "--merge-output-format",
-      "mp4"
-    );
-  }
-
-  if (format === "mp4") {
-    args.push("--concurrent-fragments", "4");
-  }
-
-  args.push(link.url);
-
-  let child;
-  try {
-    child = spawn(YTDLP, args, {
-      windowsHide: true,
-      env: engineEnv(),
-      stdio: ["ignore", "pipe", "pipe"]
-    });
-  } catch (error) {
-    job.status = "error";
-    job.stage = "Failed";
-    job.error = friendlyError(error.message, 1);
-    removeDir(dir);
-    return job;
-  }
-
-  job.child = child;
-  job.status = "running";
-  job.progress = 3;
-  job.stage = "Resolving stream…";
-
-  let stdoutBuffer = "";
-  let stderr = "";
 
   function handleLine(line) {
     const raw = line.trim();
@@ -607,80 +604,114 @@ function createJob({ link, format, quality, client }) {
     }
   }
 
-  child.stdout.on("data", (data) => {
-    stdoutBuffer += data.toString();
-    const lines = stdoutBuffer.split(/\r?\n/);
-    stdoutBuffer = lines.pop() || "";
-    lines.forEach(handleLine);
-  });
-
-  child.stderr.on("data", (data) => {
-    stderr += data.toString();
-    if (stderr.length > 200000) stderr = stderr.slice(-100000);
-    const lines = stderr.split(/\r?\n/);
-    lines.forEach(handleLine);
-  });
-
-  child.on("error", (error) => {
-    if (job.cancelled) return;
+  function fail(message) {
     job.status = "error";
     job.stage = "Failed";
-    job.error = friendlyError(error.message, 1);
+    job.error = message;
+    job.child = null;
     removeDir(dir);
-  });
+  }
 
-  child.on("close", (code) => {
-    if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
-    if (job.cancelled) {
-      removeDir(dir);
-      jobs.delete(id);
+  function launch() {
+    const attempt = plan[attemptIndex];
+    let child;
+    try {
+      child = spawn(YTDLP, buildArgs(attempt), {
+        windowsHide: true,
+        env: engineEnv(),
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } catch (error) {
+      fail(friendlyError(error.message, 1));
       return;
     }
 
-    if (code !== 0) {
-      job.status = "error";
-      job.stage = "Failed";
-      job.error = friendlyError(stderr, code);
-      removeDir(dir);
-      console.error(`[job ${id}] failed: ${stderr.slice(-1200)}`);
-      return;
-    }
+    job.child = child;
+    job.status = "running";
+    job.progress = 3;
+    job.stage = "Resolving stream…";
 
-    const files = collectFiles(dir).filter((file) => {
-      const base = path.basename(file).toLowerCase();
-      return !/\.(part|ytdl|temp|json|jpg|jpeg|png|webp|vtt|srt)$/.test(base);
+    let stdoutBuffer = "";
+    let stderr = "";
+
+    child.stdout.on("data", (data) => {
+      stdoutBuffer += data.toString();
+      const lines = stdoutBuffer.split(/\r?\n/);
+      stdoutBuffer = lines.pop() || "";
+      lines.forEach(handleLine);
     });
 
-    if (!files.length) {
-      job.status = "error";
-      job.stage = "Failed";
-      job.error = "The download finished but no media file was produced.";
-      removeDir(dir);
-      return;
-    }
+    child.stderr.on("data", (data) => {
+      stderr += data.toString();
+      if (stderr.length > 200000) stderr = stderr.slice(-100000);
+      const lines = stderr.split(/\r?\n/);
+      lines.forEach(handleLine);
+    });
 
-    files.sort((a, b) => {
-      try {
-        return fs.statSync(b).size - fs.statSync(a).size;
-      } catch {
-        return 0;
+    child.on("error", (error) => {
+      if (job.cancelled) return;
+      fail(friendlyError(error.message, 1));
+    });
+
+    child.on("close", (code) => {
+      if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
+      if (job.cancelled) {
+        removeDir(dir);
+        jobs.delete(id);
+        return;
       }
+
+      if (code !== 0) {
+        const label = `${attempt.client || "default"}${attempt.cookies ? "+cookies" : ""}`;
+        console.error(`[job ${id}] ${label} failed: ${stderr.slice(-800)}`);
+        // A blocked or empty format list usually clears up with another client.
+        if (shouldRetry(stderr) && attemptIndex + 1 < plan.length) {
+          attemptIndex += 1;
+          removeDir(dir);
+          fs.mkdirSync(dir, { recursive: true });
+          job.progress = 3;
+          job.stage = "Retrying stream…";
+          launch();
+          return;
+        }
+        fail(friendlyError(stderr, code));
+        return;
+      }
+
+      const files = collectFiles(dir).filter((file) => {
+        const base = path.basename(file).toLowerCase();
+        return !/\.(part|ytdl|temp|json|jpg|jpeg|png|webp|vtt|srt)$/.test(base);
+      });
+
+      if (!files.length) {
+        fail("The download finished but no media file was produced.");
+        return;
+      }
+
+      files.sort((a, b) => {
+        try {
+          return fs.statSync(b).size - fs.statSync(a).size;
+        } catch {
+          return 0;
+        }
+      });
+
+      const filePath = files[0];
+      const stat = fs.statSync(filePath);
+      job.status = "complete";
+      job.progress = 100;
+      job.stage = "Complete";
+      job.filePath = filePath;
+      job.filename = path.basename(filePath);
+      job.size = stat.size;
+
+      setTimeout(() => {
+        if (jobs.has(id)) deleteJob(job);
+      }, JOB_TTL).unref();
     });
+  }
 
-    const filePath = files[0];
-    const stat = fs.statSync(filePath);
-    job.status = "complete";
-    job.progress = 100;
-    job.stage = "Complete";
-    job.filePath = filePath;
-    job.filename = path.basename(filePath);
-    job.size = stat.size;
-
-    setTimeout(() => {
-      if (jobs.has(id)) deleteJob(job);
-    }, JOB_TTL).unref();
-  });
-
+  launch();
   return job;
 }
 
