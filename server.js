@@ -89,6 +89,17 @@ function resolveCookiesPath() {
 
 const COOKIES = resolveCookiesPath();
 
+function cookiesLookValid() {
+  if (!COOKIES) return false;
+  try {
+    const text = fs.readFileSync(COOKIES, "utf8").slice(0, 8192);
+    if (text.includes("# Netscape HTTP Cookie File")) return true;
+    return text.split(/\r?\n/).some((line) => line.split("\t").length >= 7);
+  } catch {
+    return false;
+  }
+}
+
 /* ---------------------------------------------------------
    Helpers
   --------------------------------------------------------- */
@@ -321,6 +332,16 @@ function isBotBlock(message) {
   );
 }
 
+function isFormatIssue(message) {
+  const text = String(message || "").toLowerCase();
+  return (
+    text.includes("format is not available") ||
+    text.includes("no video formats") ||
+    text.includes("no downloadable media") ||
+    text.includes("unreadable metadata")
+  );
+}
+
 function parseResolvedInfo(info, link) {
   if (info && info._type === "playlist") {
     info = Array.isArray(info.entries) ? info.entries.find(Boolean) : null;
@@ -365,6 +386,7 @@ async function resolveMedia(link) {
   const clients = link.platform === "youtube" ? [null, ...YT_CLIENTS] : [null];
   let lastError = null;
   let media = null;
+  const attempts = [];
 
   for (const client of clients) {
     const args = [...baseYtdlpArgs()];
@@ -383,12 +405,17 @@ async function resolveMedia(link) {
       break;
     } catch (error) {
       lastError = error;
-      // Only alternate player clients when YouTube is blocking the datacenter IP.
-      if (!isBotBlock(error.message)) break;
+      attempts.push({ client: client || "default", message: error.message });
+      console.error(`[resolve] ${link.url} client=${client || "default"} -> ${error.message}`);
+      // Try the next player client for IP blocks and empty format lists.
+      if (!isBotBlock(error.message) && !isFormatIssue(error.message)) break;
     }
   }
 
-  if (!media) throw lastError || new Error("Could not resolve that link.");
+  if (!media) {
+    if (lastError) lastError.attempts = attempts;
+    throw lastError || new Error("Could not resolve that link.");
+  }
 
   resolveCache.set(link.url, { media, expires: Date.now() + 10 * 60 * 1000 });
   if (resolveCache.size > 80) {
@@ -680,6 +707,7 @@ async function handleApi(req, res, pathname) {
       ffmpeg: fs.existsSync(ffmpegPath),
       ffprobe: fs.existsSync(ffprobePath),
       cookies: Boolean(COOKIES),
+      cookiesValid: cookiesLookValid(),
       activeJobs: [...jobs.values()].filter((j) => j.status === "queued" || j.status === "running").length
     });
     return true;
@@ -708,7 +736,11 @@ async function handleApi(req, res, pathname) {
       sendJson(res, 200, { ok: true, media });
     } catch (error) {
       console.error(`[resolve] ${link.url} -> ${error.message}`);
-      sendJson(res, 422, { ok: false, error: error.message || "Could not resolve that link." });
+      sendJson(res, 422, {
+        ok: false,
+        error: error.message || "Could not resolve that link.",
+        attempts: error.attempts || undefined
+      });
     }
     return true;
   }
