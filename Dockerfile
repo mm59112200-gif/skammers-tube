@@ -14,10 +14,12 @@ ENV YOUTUBE_DL_SKIP_DOWNLOAD=1
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 
-RUN curl -fsSL --retry 3 --retry-delay 2 \
+RUN mkdir -p node_modules/youtube-dl-exec/bin \
+  && curl -fsSL --retry 3 --retry-delay 2 \
       -o node_modules/youtube-dl-exec/bin/yt-dlp \
       https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp \
-  && chmod +x node_modules/youtube-dl-exec/bin/yt-dlp
+  && chmod +x node_modules/youtube-dl-exec/bin/yt-dlp \
+  && node_modules/youtube-dl-exec/bin/yt-dlp --version
 
 COPY . .
 
