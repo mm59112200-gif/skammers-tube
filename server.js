@@ -199,7 +199,7 @@ function baseYtdlpArgs() {
 function friendlyError(text, code) {
   const lower = (text || "").toLowerCase();
   if (lower.includes("sign in to confirm") || lower.includes("not a bot")) {
-    return "YouTube asked for human verification. Try again in a moment or configure cookies with YTDLP_COOKIES.";
+    return "YouTube is blocking this server's IP with a human-verification check. Add account cookies (YTDLP_COOKIES_B64) to fix this.";
   }
   if (lower.includes("login required") || lower.includes("requested content is not available") || lower.includes("checkpoint")) {
     return "This post needs a login or is private. Only public Instagram content is supported.";
@@ -304,8 +304,10 @@ function isBotBlock(message) {
   const text = String(message || "").toLowerCase();
   return (
     text.includes("human verification") ||
+    text.includes("human-verification") ||
     text.includes("not a bot") ||
     text.includes("sign in to confirm") ||
+    text.includes("blocking this server") ||
     text.includes("blocked the request") ||
     text.includes("http error 403")
   );

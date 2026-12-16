@@ -150,6 +150,20 @@ Put Nginx or Caddy in front for TLS.
   Start the server with `npm start` and reload.
 - **YouTube asks for human verification** — wait a moment and retry, or provide
   cookies through `YTDLP_COOKIES` / `YTDLP_COOKIES_DATA` / `YTDLP_COOKIES_B64`.
+  On cloud hosts this is common because datacenter IPs are flagged.
+
+  Fastest fix on Render:
+
+  1. Install the **Get cookies.txt LOCALLY** browser extension.
+  2. Sign in to YouTube (a secondary account is safer), open youtube.com, export
+     `cookies.txt`.
+  3. In PowerShell:
+     ```powershell
+     [Convert]::ToBase64String([IO.File]::ReadAllBytes("cookies.txt")) | Set-Clipboard
+     ```
+  4. Render → your service → **Environment** → add `YTDLP_COOKIES_B64` and
+     paste the clipboard value → **Save** (redeploy).
+  5. Retry the link. Re-export the cookies when they expire (usually weeks).
 - **Instagram post needs a login** — private or age-restricted posts are not
   supported; only public media can be fetched.
 - **Conversion fails** — run `npm install` again to restore the bundled
