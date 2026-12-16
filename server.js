@@ -298,26 +298,20 @@ function runYtdlp(args, timeout = 75000) {
   });
 }
 
-async function resolveMedia(link) {
-  const cached = resolveCache.get(link.url);
-  if (cached && cached.expires > Date.now()) return cached.media;
+const YT_CLIENTS = ["tv", "android_vr", "web_safari"];
 
-  const args = [
-    ...baseYtdlpArgs(),
-    "--dump-single-json",
-    "--skip-download",
-    "--no-cache-dir",
-    link.url
-  ];
+function isBotBlock(message) {
+  const text = String(message || "").toLowerCase();
+  return (
+    text.includes("human verification") ||
+    text.includes("not a bot") ||
+    text.includes("sign in to confirm") ||
+    text.includes("blocked the request") ||
+    text.includes("http error 403")
+  );
+}
 
-  const { stdout } = await runYtdlp(args, 75000);
-  let info;
-  try {
-    info = JSON.parse(stdout);
-  } catch {
-    throw new Error("The source returned unreadable metadata.");
-  }
-
+function parseResolvedInfo(info, link) {
   if (info && info._type === "playlist") {
     info = Array.isArray(info.entries) ? info.entries.find(Boolean) : null;
   }
@@ -339,7 +333,7 @@ async function resolveMedia(link) {
   const thumbnail =
     typeof info.thumbnail === "string" && /^https?:\/\//i.test(info.thumbnail) ? info.thumbnail : null;
 
-  const media = {
+  return {
     platform: link.platform,
     id: String(info.id || link.id),
     kind: link.kind,
@@ -352,6 +346,39 @@ async function resolveMedia(link) {
     heights,
     isLive: Boolean(info.is_live)
   };
+}
+
+async function resolveMedia(link) {
+  const cached = resolveCache.get(link.url);
+  if (cached && cached.expires > Date.now()) return cached.media;
+
+  const clients = link.platform === "youtube" ? [null, ...YT_CLIENTS] : [null];
+  let lastError = null;
+  let media = null;
+
+  for (const client of clients) {
+    const args = [...baseYtdlpArgs()];
+    if (client) args.push("--extractor-args", `youtube:player_client=${client}`);
+    args.push("--dump-single-json", "--skip-download", "--no-cache-dir", link.url);
+
+    try {
+      const { stdout } = await runYtdlp(args, 75000);
+      let info;
+      try {
+        info = JSON.parse(stdout);
+      } catch {
+        throw new Error("The source returned unreadable metadata.");
+      }
+      media = { ...parseResolvedInfo(info, link), client: client || null };
+      break;
+    } catch (error) {
+      lastError = error;
+      // Only alternate player clients when YouTube is blocking the datacenter IP.
+      if (!isBotBlock(error.message)) break;
+    }
+  }
+
+  if (!media) throw lastError || new Error("Could not resolve that link.");
 
   resolveCache.set(link.url, { media, expires: Date.now() + 10 * 60 * 1000 });
   if (resolveCache.size > 80) {
@@ -415,7 +442,7 @@ function deleteJob(job) {
   jobs.delete(job.id);
 }
 
-function createJob({ link, format, quality }) {
+function createJob({ link, format, quality, client }) {
   const id = crypto.randomUUID();
   const dir = path.join(WORK_ROOT, id);
   fs.mkdirSync(dir, { recursive: true });
@@ -451,6 +478,10 @@ function createJob({ link, format, quality }) {
     "-o",
     template
   ];
+
+  if (link.platform === "youtube" && YT_CLIENTS.includes(client)) {
+    args.push("--extractor-args", `youtube:player_client=${client}`);
+  }
 
   if (format === "mp3") {
     args.push(
@@ -689,6 +720,7 @@ async function handleApi(req, res, pathname) {
     const link = classifyUrl(body.url);
     const format = body.format === "mp4" ? "mp4" : body.format === "mp3" ? "mp3" : null;
     const quality = String(body.quality || "");
+    const client = typeof body.client === "string" ? body.client : "";
 
     if (!link) {
       sendJson(res, 400, { ok: false, error: "Only public YouTube and Instagram links are supported." });
@@ -699,7 +731,7 @@ async function handleApi(req, res, pathname) {
       return true;
     }
 
-    const job = createJob({ link, format, quality });
+    const job = createJob({ link, format, quality, client });
     sendJson(res, 202, { ok: true, job: publicJob(job) });
     return true;
   }

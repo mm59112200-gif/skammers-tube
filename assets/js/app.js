@@ -709,6 +709,7 @@
       link: urlInput.value.trim(),
       availableHeights: media && Array.isArray(media.heights) ? media.heights : null,
       maxHeight: media && media.maxHeight ? Number(media.maxHeight) : 0,
+      backendClient: media && media.client ? String(media.client) : null,
       isLive
     };
 
@@ -976,7 +977,8 @@
         body: JSON.stringify({
           url: current.link,
           format: current.format,
-          quality: current.quality
+          quality: current.quality,
+          client: current.backendClient || undefined
         })
       });
       const data = await res.json().catch(() => ({}));
