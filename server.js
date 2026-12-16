@@ -748,61 +748,6 @@ async function handleApi(req, res, pathname) {
     return true;
   }
 
-  if (pathname === "/api/diag" && req.method === "GET") {
-    const params = new URL(req.url, "http://localhost").searchParams;
-    if (params.get("key") !== "neon-diag-42") {
-      sendJson(res, 404, { ok: false });
-      return true;
-    }
-    const videoId = String(params.get("v") || "dQw4w9WgXcQ").replace(/[^A-Za-z0-9_-]/g, "");
-    const target = `https://www.youtube.com/watch?v=${videoId}`;
-    const probe = (withCookies) =>
-      new Promise((resolve) => {
-        const args = [
-          "--no-playlist",
-          "--no-warnings",
-          "--socket-timeout",
-          "20",
-          "--retries",
-          "2",
-          "--dump-single-json",
-          "--skip-download",
-          "--no-cache-dir"
-        ];
-        if (withCookies) args.push("--extractor-args", "youtube:formats=missing_pot");
-        if (withCookies && COOKIES) args.push("--cookies", COOKIES);
-        args.push(target);
-        let out = "";
-        let err = "";
-        let child;
-        try {
-          child = spawn(YTDLP, args, { windowsHide: true, env: engineEnv(), stdio: ["ignore", "pipe", "pipe"] });
-        } catch (error) {
-          resolve({ code: -1, stderr: error.message });
-          return;
-        }
-        child.stdout.on("data", (d) => (out += d.toString()));
-        child.stderr.on("data", (d) => (err += d.toString()));
-        child.on("close", (code) => {
-          let summary = { code, stderr: err.slice(-700) };
-          try {
-            const info = JSON.parse(out);
-            const formats = Array.isArray(info.formats) ? info.formats : [];
-            summary.title = info.title;
-            summary.count = formats.length;
-            summary.hasUrl = formats.filter((f) => typeof f.url === "string" && f.url.startsWith("http")).length;
-            summary.kinds = formats.slice(0, 12).map((f) => `${f.format_id}:${f.ext || "?"}:${f.vcodec || "?"}:${f.acodec || "?"}`);
-          } catch {
-            summary.stdoutHead = out.slice(0, 300);
-          }
-          resolve(summary);
-        });
-      });
-    const [plain, cooked] = await Promise.all([probe(false), probe(true)]);
-    sendJson(res, 200, { ok: true, cookies: Boolean(COOKIES), plain, cooked });
-    return true;
-  }
-
   if (pathname === "/api/resolve" && req.method === "POST") {
     let body;
     try {

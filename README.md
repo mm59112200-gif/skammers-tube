@@ -81,28 +81,48 @@ period, and the API allows at most three concurrent jobs.
 
 ## Deploy
 
+### Home PC + free Cloudflare tunnel (recommended for real YouTube downloads)
+
+YouTube blocks most datacenter IPs (Render, Railway, Netlify functions) with a
+"Sign in to confirm you're not a bot" check, even with cookies. A home
+connection is not blocked, so the reliable free setup is:
+
+- the interface can stay on Render / Netlify / GitHub Pages
+- the real engine runs on your PC
+- a free Cloudflare quick tunnel gives it a public HTTPS URL
+
+On Windows just double-click **`START-SKAMMERS-TUBE.cmd`**. It will:
+
+1. install dependencies the first time,
+2. start `server.js` on <http://127.0.0.1:4173>,
+3. download `cloudflared` once into `tools/`,
+4. open a public `https://<random>.trycloudflare.com` URL,
+5. open the site with `?api=<tunnel>` so the browser uses that engine.
+
+The `?api=` link is remembered in local storage, so the tunnel URL can change
+between runs without editing code. To reset it, open the site without the
+parameter and run this in the browser console:
+
+```js
+localStorage.removeItem("skammers-api-base");
+```
+
+Closing the startup window stops both the engine and the tunnel. Set the
+machine to never sleep while you need the site online.
+
 ### Netlify — static interface only
 
 Netlify cannot run Node, `yt-dlp`, or `ffmpeg`, so it can only host the
-interface (preview mode). A ready-to-upload archive is included:
+interface (preview mode). Point the interface at your tunnel instead:
 
-- `SKAMMERS-TUBE-netlify.zip`
-
-Drop that file (or the extracted `index.html` + `assets/` folder) on
-<https://app.netlify.com/drop>. The console will show **PREVIEW BUILD** and
-simulated downloads.
-
-To pair the Netlify interface with a real engine, uncomment the
-`skammers-api` meta tag in `index.html` and set it to your engine URL:
-
-```html
-<meta name="skammers-api" content="https://your-engine.onrender.com" />
+```
+https://your-site.netlify.app/?api=https://<random>.trycloudflare.com
 ```
 
-Rebuild the zip afterwards. The engine sends CORS headers, so the remote
-console can create jobs and fetch files.
+The engine sends CORS headers, so the remote console can create jobs and fetch
+files.
 
-### Render / Railway — full app with real downloads
+### Render / Railway — full app, datacenter IP caveat
 
 The repository ships with a `Dockerfile` and a `render.yaml` blueprint:
 
@@ -112,7 +132,9 @@ The repository ships with a `Dockerfile` and a `render.yaml` blueprint:
 3. Open the generated URL. `/api/health` should report `"ok": true`.
 
 Free instances sleep when idle, so the first request after a pause is slow.
-Set `YTDLP_COOKIES` / `YTDLP_PROXY` in the dashboard if needed.
+The engine already retries several player clients and falls back to cookies,
+but on shared datacenter IPs YouTube can still refuse every request. Use the
+home-PC tunnel above when that happens.
 
 #### Keeping the free Render service awake (24/7)
 

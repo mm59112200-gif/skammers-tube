@@ -13,9 +13,26 @@
 
   // Optional remote backend (set <meta name="skammers-api" content="https://...">).
   // Empty means same-origin, which is how the local server runs.
+  // A ?api=https://... link overrides and remembers the backend, so a tunnel URL
+  // can change without rebuilding the site.
   const API_BASE = (() => {
+    const KEY = "skammers-api-base";
+    let stored = "";
+    try {
+      const param = new URLSearchParams(window.location.search).get("api");
+      if (param) {
+        const cleaned = param.trim().replace(/\/+$/, "");
+        if (/^https?:\/\/[^\s]+$/i.test(cleaned)) {
+          localStorage.setItem(KEY, cleaned);
+          stored = cleaned;
+        }
+      }
+      if (!stored) stored = (localStorage.getItem(KEY) || "").trim();
+    } catch {
+      stored = "";
+    }
     const meta = document.querySelector('meta[name="skammers-api"]');
-    const value = (window.SKAMMER_API_BASE || (meta && meta.content) || "").trim();
+    const value = (stored || window.SKAMMER_API_BASE || (meta && meta.content) || "").trim();
     return value.replace(/\/+$/, "");
   })();
   const apiUrl = (path) => `${API_BASE}${path}`;
