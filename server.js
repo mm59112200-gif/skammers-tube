@@ -208,7 +208,11 @@ function baseYtdlpArgs() {
     "--retries",
     "3",
     "--ffmpeg-location",
-    ffmpegPath
+    ffmpegPath,
+    // Datacenter IPs get formats gated behind a PO token; without this yt-dlp
+    // sometimes sees only storyboards and reports "Requested format is not available".
+    "--extractor-args",
+    "youtube:formats=missing_pot"
   ];
   if (COOKIES) args.push("--cookies", COOKIES);
   if (PROXY) args.push("--proxy", PROXY);
